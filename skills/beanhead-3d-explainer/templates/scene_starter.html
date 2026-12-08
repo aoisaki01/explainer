@@ -1,0 +1,1558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Bean-Head 3D Story — Forensic 1:1 Fidelity</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #6a91db;
+    position: relative;
+  }
+  #gl {
+    position: absolute;
+    inset: 0;
+    width: 1080px;
+    height: 1920px;
+    display: block;
+  }
+  #sun-flare {
+    position: absolute;
+    inset: 0;
+    width: 1080px;
+    height: 1920px;
+    pointer-events: none;
+    z-index: 5;
+    /* Thin warm directional sun-flare & light-to-shadow atmospheric falloff from upper-left */
+    background:
+      radial-gradient(ellipse 680px 580px at 8% 10%, rgba(255, 240, 206, 0.24) 0%, rgba(255, 224, 174, 0.09) 42%, rgba(255, 210, 150, 0.0) 76%),
+      linear-gradient(132deg, rgba(255, 238, 202, 0.14) 0%, rgba(255, 238, 202, 0.0) 36%, rgba(18, 22, 38, 0.0) 68%, rgba(16, 18, 32, 0.14) 100%);
+    mix-blend-mode: screen;
+  }
+  #shadow-vignette {
+    position: absolute;
+    inset: 0;
+    width: 1080px;
+    height: 1920px;
+    pointer-events: none;
+    z-index: 6;
+    background: linear-gradient(138deg, rgba(0, 0, 0, 0.0) 52%, rgba(20, 14, 24, 0.12) 100%);
+  }
+  #sub-svg {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 1080px;
+    height: 1920px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  #sub-text {
+    font-family: "Arial Rounded MT Bold", "Nunito", "Rubik", "Segoe UI Black", "Arial Black", sans-serif;
+    font-size: 64px;
+    font-weight: 900;
+    fill: #ffffff;
+    stroke: #0e0c0f;
+    stroke-width: 18px;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    paint-order: stroke fill;
+    text-anchor: middle;
+    dominant-baseline: central;
+    filter: drop-shadow(0px 5px 6px rgba(0, 0, 0, 0.48));
+    transform-box: fill-box;
+    transform-origin: center center;
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" width="1080" height="1920"></canvas>
+<div id="sun-flare"></div>
+<div id="shadow-vignette"></div>
+<svg id="sub-svg" viewBox="0 0 1080 1920">
+  <text id="sub-text" x="540" y="1445"></text>
+</svg>
+
+<script src="./vendor/three.min.js"></script>
+<script>
+(() => {
+  const W = 1080, H = 1920, FPS = 30;
+
+  // --- Renderer ---
+  const canvas = document.getElementById('gl');
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    preserveDrawingBuffer: true,
+    powerPreference: 'high-performance'
+  });
+  renderer.setSize(W, H, false);
+  renderer.setPixelRatio(1);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
+
+  // --- Scene & Subtle Warm Horizon Mist ---
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog('#eddcc9', 210, 660);
+
+  const camera = new THREE.PerspectiveCamera(44, W / H, 0.15, 960);
+
+  // --- Procedural Desert/Sky Environment Map (PMREM) ---
+  function buildEnvMap() {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(50, 24, 16);
+    const envMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vDir;
+        void main() {
+          float y = vDir.y;
+          vec3 skyTop = vec3(0.42, 0.57, 0.86);
+          vec3 skyHor = vec3(0.95, 0.89, 0.80);
+          vec3 sandCol = vec3(0.76, 0.56, 0.42);
+          vec3 col = y >= 0.0
+            ? mix(skyHor, skyTop, pow(clamp(y, 0.0, 1.0), 0.55))
+            : mix(skyHor, sandCol, pow(clamp(-y, 0.0, 1.0), 0.45));
+          vec3 sunDir = normalize(vec3(-0.76, 0.48, 0.35));
+          float sunDot = max(dot(vDir, sunDir), 0.0);
+          col += vec3(1.25, 1.15, 0.95) * pow(sunDot, 14.0);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
+    const rt = pmrem.fromScene(envScene, 0.045);
+    pmrem.dispose();
+    return rt.texture;
+  }
+  scene.environment = buildEnvMap();
+
+  // --- Sky Dome Shader (Measured REF Cobalt #6a91db -> Periwinkle #9cb6e8 -> Cream #efe0cd) ---
+  const skyGeo = new THREE.SphereGeometry(620, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      cTop:     { value: new THREE.Color('#648ad7') },
+      cMid:     { value: new THREE.Color('#9db7e7') },
+      cHorizon: { value: new THREE.Color('#efe0cd') },
+      cGround:  { value: new THREE.Color('#c29472') }
+    },
+    vertexShader: `
+      varying vec3 vPos;
+      void main() {
+        vPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 cTop, cMid, cHorizon, cGround;
+      varying vec3 vPos;
+      void main() {
+        float h = normalize(vPos).y;
+        vec3 col;
+        if (h < -0.01) {
+          col = mix(cHorizon, cGround, clamp((-h - 0.01) * 7.0, 0.0, 1.0));
+        } else if (h < 0.14) {
+          col = mix(cHorizon, cMid, smoothstep(-0.01, 0.14, h));
+        } else {
+          col = mix(cMid, cTop, smoothstep(0.14, 0.56, h));
+        }
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  // --- Lighting (Sun from Front-Left -> Casts Engineer Shadow onto Pipe in Shot 1 & Long Right-Back Shadows in Shot 2/3!) ---
+  const hemi = new THREE.HemisphereLight('#b6cef4', '#cb956e', 1.26);
+  scene.add(hemi);
+
+  const sun = new THREE.DirectionalLight('#fff0d6', 1.58);
+  sun.position.set(-46, 26, 36);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 4;
+  sun.shadow.camera.far = 230;
+  sun.shadow.camera.left = -48;
+  sun.shadow.camera.right = 48;
+  sun.shadow.camera.top = 75;
+  sun.shadow.camera.bottom = -44;
+  sun.shadow.bias = -0.00035;
+  sun.shadow.normalBias = 0.018;
+  sun.shadow.radius = 2.0;
+  scene.add(sun);
+
+  const fill = new THREE.DirectionalLight('#9abae8', 0.25);
+  fill.position.set(42, 20, -24);
+  scene.add(fill);
+
+  // --- Deterministic PRNG ---
+  function mulberry32(a) {
+    return function() {
+      let t = a += 0x6D2B79F5;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // --- Silky Dusty-Peach Sand PBR Maps (Measured from forensic_crops #1 & #5!) ---
+  function makeSandPBR() {
+    const N = 1024;
+    const hBuf = new Float32Array(N * N);
+    const rng = mulberry32(1337);
+
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const u = x / N;
+        const v = y / N;
+        // Organic gentle desert wind-ripples (~18 soft waves per tile, seamless tiling)
+        const warp = Math.sin(u * Math.PI * 2.0 + Math.cos(v * Math.PI * 2.0) * 1.1) * 0.45
+                   + Math.sin(u * Math.PI * 6.0 - v * Math.PI * 2.0) * 0.16;
+        const phase = v * Math.PI * 36.0 + warp * 3.6;
+        const ripple = Math.sin(phase) * 0.65 + Math.sin(phase * 2.0 - 0.7) * 0.18;
+        // Soft patchy sand flatness (some spots smoother, matching ref_20 foreground!)
+        const patch = 0.65 + 0.35 * Math.sin(u * Math.PI * 2.0 + 0.5) * Math.cos(v * Math.PI * 2.0 - 0.3);
+        const grain = (rng() - 0.5) * 0.04;
+        hBuf[y * N + x] = ripple * patch + grain;
+      }
+    }
+
+    const albC = document.createElement('canvas');
+    albC.width = N; albC.height = N;
+    const albCtx = albC.getContext('2d');
+    const albImg = albCtx.createImageData(N, N);
+
+    const nrmC = document.createElement('canvas');
+    nrmC.width = N; nrmC.height = N;
+    const nrmCtx = nrmC.getContext('2d');
+    const nrmImg = nrmCtx.createImageData(N, N);
+
+    const strength = 1.25;
+    const rng2 = mulberry32(9001);
+
+    for (let y = 0; y < N; y++) {
+      const ym = (y - 1 + N) % N;
+      const yp = (y + 1) % N;
+      for (let x = 0; x < N; x++) {
+        const xm = (x - 1 + N) % N;
+        const xp = (x + 1) % N;
+        const idx = y * N + x;
+        const h = hBuf[idx];
+
+        const dx = (hBuf[y * N + xp] - hBuf[y * N + xm]) * strength;
+        const dy = (hBuf[yp * N + x] - hBuf[ym * N + x]) * strength;
+        let nx = -dx, ny = -dy, nz = 1.0;
+        const inv = 1.0 / Math.hypot(nx, ny, nz);
+        nx *= inv; ny *= inv; nz *= inv;
+
+        const p = idx * 4;
+        nrmImg.data[p]     = Math.round((nx * 0.5 + 0.5) * 255);
+        nrmImg.data[p + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        nrmImg.data[p + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        nrmImg.data[p + 3] = 255;
+
+        // Exact measured REF peach-terracotta dusty sand (#bd8b67) with VERY gentle ripple shading
+        const rNoise = rng2();
+        let r = 188 + h * 7.5;
+        let g = 138 + h * 6.0;
+        let b = 103 + h * 4.8;
+
+        // Fine dark mineral sand grains & tiny pale quartz specks (signature detail in forensic_crops #1)
+        if (rNoise < 0.0085) {
+          r *= 0.45; g *= 0.42; b *= 0.40;
+        } else if (rNoise > 0.992) {
+          r = Math.min(255, r + 20);
+          g = Math.min(255, g + 18);
+          b = Math.min(255, b + 14);
+        }
+
+        albImg.data[p]     = Math.max(0, Math.min(255, r));
+        albImg.data[p + 1] = Math.max(0, Math.min(255, g));
+        albImg.data[p + 2] = Math.max(0, Math.min(255, b));
+        albImg.data[p + 3] = 255;
+      }
+    }
+    albCtx.putImageData(albImg, 0, 0);
+
+    // Faint dry desert ground scratches & subtle sand-pan seam lines (visible in forensic_crops #1 & #5!)
+    albCtx.strokeStyle = 'rgba(130, 88, 60, 0.14)';
+    albCtx.lineWidth = 1.2;
+    for (let i = 0; i < 24; i++) {
+      const x0 = rng2() * N, y0 = rng2() * N;
+      const len = 60 + rng2() * 140;
+      const ang = (rng2() - 0.5) * 1.4;
+      albCtx.beginPath();
+      albCtx.moveTo(x0, y0);
+      albCtx.lineTo(x0 + Math.cos(ang) * len, y0 + Math.sin(ang) * len);
+      albCtx.stroke();
+    }
+    albCtx.strokeStyle = 'rgba(115, 76, 52, 0.10)';
+    albCtx.lineWidth = 1.5;
+    albCtx.strokeRect(1, 1, N - 2, N - 2);
+
+    nrmCtx.putImageData(nrmImg, 0, 0);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const map = new THREE.CanvasTexture(albC);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(54, 82);
+    map.anisotropy = maxAniso;
+    map.colorSpace = THREE.SRGBColorSpace;
+
+    const normalMap = new THREE.CanvasTexture(nrmC);
+    normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+    normalMap.repeat.set(54, 82);
+    normalMap.anisotropy = maxAniso;
+
+    return { map, normalMap };
+  }
+
+  // --- 3D Desert Terrain with Rolling Dunes & Distant Horizon Ridge ---
+  const terrainGeo = new THREE.PlaneGeometry(560, 760, 170, 210);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const posAttr = terrainGeo.attributes.position;
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const z = posAttr.getZ(i);
+    const distX = Math.max(0, Math.abs(x - 1.5) - 16.0);
+    const wx = Math.min(1.0, distX / 34.0);
+    // Gentle rolling desert dunes flanking both sides + visible far horizon silhouettes
+    const dune = (
+      Math.sin(x * 0.042 + z * 0.024) * 3.4 +
+      Math.cos(x * 0.075 - z * 0.036) * 2.0 +
+      Math.sin(z * 0.018 + 0.8) * 1.6
+    ) * wx * wx;
+    const farRise = Math.max(0, (-z - 250) / 180) * (0.8 + Math.sin(x * 0.045) * 0.7);
+    posAttr.setY(i, Math.max(-0.06, dune + farRise));
+  }
+  terrainGeo.computeVertexNormals();
+
+  const sandPBR = makeSandPBR();
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: sandPBR.map,
+    normalMap: sandPBR.normalMap,
+    normalScale: new THREE.Vector2(0.66, 0.66), // Crisp-yet-silky desert wind ripples!
+    roughness: 0.94,
+    metalness: 0.0,
+    envMapIntensity: 0.22
+  });
+  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+  terrain.position.set(0, 0, -230);
+  terrain.receiveShadow = true;
+  scene.add(terrain);
+
+  // --- Textured Crushed-Gravel Service Road (Exact forensic_crops #3 Texture & Edge!) ---
+  function makeGravelRoadTexture() {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 1024;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(512, 1024);
+    const rng = mulberry32(4242);
+    // Crisp organic gravel edge + warmer stony brown (#766254 matching ref_35 #765e51)
+    for (let y = 0; y < 1024; y++) {
+      for (let x = 0; x < 512; x++) {
+        const nx = (x / 512) * 2 - 1;
+        const edgeJitter = Math.sin(y * 0.11) * 0.03 + Math.cos(y * 0.34) * 0.02 + (rng() - 0.5) * 0.09;
+        const d = Math.abs(nx) + edgeJitter;
+        let alpha = d < 0.88 ? 1.0 : Math.max(0, 1.0 - (d - 0.88) / 0.07);
+        const track = Math.exp(-Math.pow((Math.abs(nx) - 0.36) / 0.14, 2)) * 8;
+        const pebble = rng() > 0.78 ? (rng() > 0.5 ? 26 : -24) : (rng() - 0.5) * 32;
+        const p = (y * 512 + x) * 4;
+        img.data[p]     = Math.max(0, Math.min(255, 118 - track + pebble));
+        img.data[p + 1] = Math.max(0, Math.min(255, 98  - track + pebble * 0.90));
+        img.data[p + 2] = Math.max(0, Math.min(255, 84  - track + pebble * 0.82));
+        img.data[p + 3] = Math.round(alpha * 242);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 88);
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const roadGeo = new THREE.PlaneGeometry(4.6, 620);
+  roadGeo.rotateX(-Math.PI / 2);
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: makeGravelRoadTexture(),
+    transparent: true,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.18,
+    depthWrite: false
+  });
+  const road = new THREE.Mesh(roadGeo, roadMat);
+  road.position.set(-9.4, 0.03, -240);
+  road.receiveShadow = true;
+  scene.add(road);
+
+  // --- Boot Footprints in Sand (Soft Natural Treads, Low Opacity) ---
+  function makeFootprintTex() {
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'rgba(130, 86, 58, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(10, 14, 34, 36, 10);
+    ctx.roundRect(50, 10, 66, 44, 16);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(92, 56, 36, 0.45)';
+    for (let x = 58; x < 108; x += 10) {
+      ctx.fillRect(x, 14, 5, 36);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const fpMat = new THREE.MeshBasicMaterial({ map: makeFootprintTex(), transparent: true, depthWrite: false });
+  const fpGeo = new THREE.PlaneGeometry(0.48, 0.24);
+  fpGeo.rotateX(-Math.PI / 2);
+  const fpSpots = [
+    [5.8, 10.6, 0.16], [6.6, 10.1, 0.12], [7.4, 9.7, -0.06],
+    [8.2, 9.2, 0.20], [9.1, 8.7, 0.06], [4.9, 11.4, 0.24]
+  ];
+  for (const [fx, fz, rot] of fpSpots) {
+    const m = new THREE.Mesh(fpGeo, fpMat);
+    m.position.set(fx, 0.02, fz);
+    m.rotation.y = rot;
+    scene.add(m);
+  }
+
+  // --- Smooth Organic Desert Pebbles & Gravel Clusters (NO Low-Poly Faceted Boulders!) ---
+  const basePebble = new THREE.IcosahedronGeometry(0.11, 2);
+  const pPos = basePebble.attributes.position;
+  for (let i = 0; i < pPos.count; i++) {
+    const vx = pPos.getX(i), vy = pPos.getY(i), vz = pPos.getZ(i);
+    const warp = 1.0 + 0.18 * Math.sin(vx * 22 + vy * 17) + 0.12 * Math.cos(vz * 19);
+    pPos.setXYZ(i, vx * warp, vy * warp * 0.65, vz * warp);
+  }
+  basePebble.computeVertexNormals();
+
+  const rockPalette = ['#2e2829', '#674637', '#9e7858', '#d7b896', '#463d3b'];
+  const rngR = mulberry32(777);
+  const perColor = 135;
+  for (const hex of rockPalette) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: hex,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.20
+    });
+    const inst = new THREE.InstancedMesh(basePebble, mat, perColor);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    const d = new THREE.Object3D();
+    for (let i = 0; i < perColor; i++) {
+      let rx, rz, sc;
+      if (i < 55) {
+        // Cluster realistic small stones near first two loops & concrete piers (like forensic_crops #2!)
+        rx = -1.5 + rngR() * 14.5;
+        rz = 13.0 - rngR() * 24.0;
+        sc = 0.28 + rngR() * 0.68;
+      } else if (i < 110) {
+        rx = (rngR() - 0.35) * 32;
+        rz = 15.0 - rngR() * 90.0;
+        sc = 0.38 + rngR() * 0.82;
+      } else {
+        // Scattered distant larger desert boulders on far dunes
+        rx = (rngR() > 0.5 ? -28 - rngR() * 35 : 22 + rngR() * 35);
+        rz = -20 - rngR() * 160;
+        sc = 1.8 + rngR() * 2.8;
+      }
+      if (Math.hypot(rx - 2.8, rz - 8.8) < 2.2) { rx += 3.5; }
+      d.position.set(rx, 0.015 * sc, rz);
+      d.scale.set(sc * (0.9 + rngR() * 0.6), sc * (0.45 + rngR() * 0.35), sc * (0.85 + rngR() * 0.55));
+      d.rotation.set(rngR() * 1.2, rngR() * 6.28, rngR() * 1.2);
+      d.updateMatrix();
+      inst.setMatrixAt(i, d.matrix);
+    }
+    scene.add(inst);
+  }
+
+  // --- 3D-Shaded Volumetric Cumulus Clouds (Rendered from Real 3D Puff Geometry + Sun Shader + 3px DOF Softness!) ---
+  const cloudShaderMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(-46, 26, 36).normalize() }
+    },
+    vertexShader: `
+      varying vec3 vN;
+      void main() {
+        vN = normalize(normalMatrix * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vN;
+      void main() {
+        vec3 N = normalize(vN);
+        float ndl = dot(N, normalize(vec3(-0.72, 0.56, 0.42)));
+        float lit = smoothstep(-0.45, 0.72, ndl);
+        float hot = smoothstep(0.45, 0.95, ndl);
+        // Cool periwinkle-lavender shadow belly -> warm sunlit cream puff -> golden highlight crest
+        vec3 colShadow = vec3(0.75, 0.78, 0.89);
+        vec3 colMid    = vec3(0.98, 0.89, 0.74);
+        vec3 colHot    = vec3(1.00, 0.95, 0.84);
+        vec3 col = mix(colShadow, colMid, lit);
+        col = mix(col, colHot, hot * 0.65);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+
+  function makeVolumetricCloudTex(puffsSpec) {
+    const CW = 512, CH = 320;
+    const rt = new THREE.WebGLRenderTarget(CW, CH, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType });
+    const cScene = new THREE.Scene();
+    const cCam = new THREE.PerspectiveCamera(34, CW / CH, 0.1, 100);
+    cCam.position.set(0, 0, 14);
+    cCam.lookAt(0, 0, 0);
+
+    for (const [px, py, pz, rx, ry, rz] of puffsSpec) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), cloudShaderMat);
+      m.position.set(px, py, pz);
+      m.scale.set(rx, ry, rz);
+      cScene.add(m);
+    }
+
+    const oldTarget = renderer.getRenderTarget();
+    const oldClearAlpha = renderer.getClearAlpha();
+    const oldClearColor = new THREE.Color();
+    renderer.getClearColor(oldClearColor);
+    const oldTone = renderer.toneMapping;
+
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, true);
+    renderer.render(cScene, cCam);
+
+    const pixels = new Uint8Array(CW * CH * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, CW, CH, pixels);
+
+    renderer.setRenderTarget(oldTarget);
+    renderer.setClearColor(oldClearColor, oldClearAlpha);
+    renderer.toneMapping = oldTone;
+    rt.dispose();
+
+    // Flip Y & apply gentle 2.6px optical Depth-of-Field edge blur matching reference lens!
+    const rawC = document.createElement('canvas');
+    rawC.width = CW; rawC.height = CH;
+    const rctx = rawC.getContext('2d');
+    const img = rctx.createImageData(CW, CH);
+    for (let y = 0; y < CH; y++) {
+      const srcY = CH - 1 - y;
+      for (let x = 0; x < CW; x++) {
+        const si = (srcY * CW + x) * 4;
+        const di = (y * CW + x) * 4;
+        img.data[di]     = pixels[si];
+        img.data[di + 1] = pixels[si + 1];
+        img.data[di + 2] = pixels[si + 2];
+        img.data[di + 3] = pixels[si + 3];
+      }
+    }
+    rctx.putImageData(img, 0, 0);
+
+    const outC = document.createElement('canvas');
+    outC.width = CW; outC.height = CH;
+    const octx = outC.getContext('2d');
+    octx.filter = 'blur(2.8px)';
+    octx.drawImage(rawC, 0, 0);
+    octx.filter = 'none';
+
+    const tex = new THREE.CanvasTexture(outC);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  const heroClouds = new THREE.Group();
+  function addHeroCloud(x, y, z, w, h, puffsSpec) {
+    const mat = new THREE.SpriteMaterial({
+      map: makeVolumetricCloudTex(puffsSpec),
+      transparent: true,
+      depthWrite: false,
+      fog: false
+    });
+    const sp = new THREE.Sprite(mat);
+    sp.position.set(x, y, z);
+    sp.scale.set(w, h, 1);
+    heroClouds.add(sp);
+  }
+  addHeroCloud(-1.2, 11.4, -22, 14.5, 9.0, [
+    [0.0, -0.3, 0.0, 2.2, 1.5, 1.5],
+    [-1.8, -0.6, -0.2, 1.5, 1.15, 1.2],
+    [1.9, -0.5, -0.1, 1.6, 1.2, 1.2],
+    [-0.5, 0.9, 0.1, 1.5, 1.35, 1.3],
+    [1.1, 0.7, 0.2, 1.3, 1.15, 1.2]
+  ]);
+  addHeroCloud(-8.8, 6.4, -20, 13.5, 8.4, [
+    [0.0, -0.2, 0.0, 2.3, 1.4, 1.4],
+    [-2.0, -0.5, -0.1, 1.4, 1.05, 1.1],
+    [2.1, -0.4, 0.0, 1.5, 1.1, 1.1],
+    [0.4, 0.9, 0.1, 1.45, 1.25, 1.2],
+    [-1.1, 0.6, -0.1, 1.2, 1.0, 1.0]
+  ]);
+  addHeroCloud(-4.5, 16.0, -25, 15.0, 9.4, [
+    [0.0, -0.2, 0.0, 2.4, 1.45, 1.5],
+    [-2.1, -0.5, 0.0, 1.5, 1.1, 1.2],
+    [2.0, -0.5, -0.1, 1.55, 1.15, 1.2],
+    [-0.4, 0.95, 0.1, 1.5, 1.3, 1.25]
+  ]);
+  addHeroCloud(6.2, 10.6, -24, 11.5, 7.2, [
+    [0.0, -0.2, 0.0, 2.0, 1.35, 1.3],
+    [-1.6, -0.5, 0.0, 1.3, 1.0, 1.0],
+    [1.7, -0.4, 0.0, 1.4, 1.05, 1.05],
+    [0.2, 0.8, 0.1, 1.35, 1.2, 1.1]
+  ]);
+  scene.add(heroClouds);
+
+  // --- Weathered Painted Emerald-Teal Pipeline Texture (Exact forensic_crops #2 & #4!) ---
+  function makePipePBR() {
+    const c = document.createElement('canvas');
+    c.width = 1024; c.height = 512;
+    const ctx = c.getContext('2d');
+    const rng = mulberry32(555);
+
+    // Rich cerulean-emerald teal (#129285)
+    ctx.fillStyle = '#129285';
+    ctx.fillRect(0, 0, 1024, 512);
+
+    // Subtle matte-satin brushed paint streaks
+    for (let i = 0; i < 420; i++) {
+      const x = rng() * 1024;
+      const y = rng() * 512;
+      const len = 30 + rng() * 170;
+      ctx.fillStyle = rng() > 0.5
+        ? `rgba(48, 204, 186, ${0.035 + rng() * 0.045})`
+        : `rgba(6, 76, 70, ${0.04 + rng() * 0.06})`;
+      ctx.fillRect(x, y, len, 1 + rng() * 2.2);
+    }
+
+    // Subtle weathered dust scratches & tiny rust chips (exact char_pipe_02 micro-texture!)
+    for (let i = 0; i < 140; i++) {
+      const x = rng() * 1024;
+      const y = rng() * 512;
+      ctx.fillStyle = rng() > 0.4
+        ? `rgba(92, 62, 40, ${0.15 + rng() * 0.18})`
+        : `rgba(8, 52, 48, ${0.18 + rng() * 0.18})`;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 2 + rng() * 9, 0.8 + rng() * 2.0, (rng() - 0.5) * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Fine circumferential pipe segment weld seams
+    for (let u = 64; u < 1024; u += 128) {
+      ctx.fillStyle = 'rgba(6, 48, 45, 0.24)';
+      ctx.fillRect(u, 0, 2, 512);
+    }
+
+    const map = new THREE.CanvasTexture(c);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(44, 1);
+    map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    map.colorSpace = THREE.SRGBColorSpace;
+    return map;
+  }
+
+  // --- Uniformly Arc-Length Sampled Keyhole Omega (Ω) Loops ---
+  const pipeRadius = 0.72;
+  const pipeY = 1.06;
+  const loopSpacing = 24.5;
+  const numLoops = 20;
+
+  const rawPts = [];
+  const flangeSpots = [];
+  const bandSpots = [];
+  const pierSpots = [];
+
+  function pushPt(x, z) {
+    const prev = rawPts[rawPts.length - 1];
+    if (!prev || Math.hypot(x - prev.x, z - prev.z) > 0.12) {
+      rawPts.push(new THREE.Vector3(x, pipeY, z));
+    }
+  }
+  function pushArc(cx, cz, r, a0, a1, steps) {
+    for (let s = 0; s <= steps; s++) {
+      const a = a0 + (a1 - a0) * (s / steps);
+      pushPt(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
+    }
+  }
+
+  const xMain = -3.8;
+  pushPt(xMain, 22.0);
+  pushPt(xMain, 14.0);
+
+  for (let i = 0; i < numLoops; i++) {
+    const cz = 2.5 - i * loopSpacing;
+    const cx = xMain + 10.2;
+    const R = 5.4;
+    const rf = 2.0;
+    const rElbow = 2.0;
+    const zNeck = 3.15;
+    const dzF = zNeck + rf;
+    const dxF = Math.sqrt((R + rf) * (R + rf) - dzF * dzF);
+    const fx = cx - dxF;
+    const fzEntry = cz + dzF;
+    const fzExit  = cz - dzF;
+    const thetaEntry = Math.atan2(dzF, -dxF);
+    const thetaExit  = -thetaEntry;
+
+    const zEntryNeck = cz + zNeck;
+    pushPt(xMain, zEntryNeck + rElbow + 2.5);
+    pushPt(xMain, zEntryNeck + rElbow);
+    pushArc(xMain + rElbow, zEntryNeck + rElbow, rElbow, Math.PI, Math.PI * 1.5, 10);
+
+    const midNeckX = (xMain + rElbow + fx) * 0.5;
+    pushPt(midNeckX, zEntryNeck);
+    pushPt(fx, zEntryNeck);
+
+    flangeSpots.push({ x: midNeckX - 0.1, z: zEntryNeck, dir: 'x' });
+    bandSpots.push({ x: midNeckX - 1.05, z: zEntryNeck, dir: 'x' });
+    bandSpots.push({ x: midNeckX + 0.95, z: zEntryNeck, dir: 'x' });
+    pierSpots.push({ x: midNeckX - 1.15, z: zEntryNeck, dir: 'x' });
+    pierSpots.push({ x: midNeckX + 0.95, z: zEntryNeck, dir: 'x' });
+
+    pushArc(fx, fzEntry, rf, -Math.PI / 2, thetaEntry - Math.PI, 10);
+    pushArc(cx, cz, R, thetaEntry, thetaExit, 30);
+
+    const pierAngles = (i === 0) ? [0.60, -0.55, -1.65] : [1.45, 0.0, -1.45];
+    for (const pa of pierAngles) {
+      pierSpots.push({ x: cx + Math.cos(pa) * R, z: cz + Math.sin(pa) * R, dir: Math.abs(pa) < 0.7 ? 'z' : 'x' });
+    }
+
+    pushArc(fx, fzExit, rf, thetaExit + Math.PI, Math.PI / 2, 10);
+
+    const zExitNeck = cz - zNeck;
+    pushPt(fx, zExitNeck);
+    pushPt(midNeckX, zExitNeck);
+    pushPt(xMain + rElbow, zExitNeck);
+
+    flangeSpots.push({ x: midNeckX - 0.1, z: zExitNeck, dir: 'x' });
+    bandSpots.push({ x: midNeckX - 1.05, z: zExitNeck, dir: 'x' });
+    bandSpots.push({ x: midNeckX + 0.95, z: zExitNeck, dir: 'x' });
+    pierSpots.push({ x: midNeckX - 1.15, z: zExitNeck, dir: 'x' });
+    pierSpots.push({ x: midNeckX + 0.95, z: zExitNeck, dir: 'x' });
+
+    pushArc(xMain + rElbow, zExitNeck - rElbow, rElbow, Math.PI * 0.5, Math.PI, 10);
+    const zMidSpine = zExitNeck - rElbow - 4.8;
+    pushPt(xMain, zMidSpine);
+    pierSpots.push({ x: xMain, z: zMidSpine, dir: 'z' });
+    bandSpots.push({ x: xMain, z: zMidSpine, dir: 'z' });
+  }
+  pushPt(xMain, -500);
+
+  // Uniform arc-length resampling -> silky smooth tube with ZERO segment pinching!
+  const rawCurve = new THREE.CatmullRomCurve3(rawPts, false, 'centripetal', 0.12);
+  const spacedPts = rawCurve.getSpacedPoints(2400);
+  const pipeCurve = new THREE.CatmullRomCurve3(spacedPts, false, 'centripetal', 0.1);
+  const pipeGeo = new THREE.TubeGeometry(pipeCurve, 2600, pipeRadius, 24, false);
+  const pipeMat = new THREE.MeshStandardMaterial({
+    map: makePipePBR(),
+    roughness: 0.36,
+    metalness: 0.22,
+    envMapIntensity: 0.55
+  });
+  const pipeMesh = new THREE.Mesh(pipeGeo, pipeMat);
+  pipeMesh.castShadow = true;
+  pipeMesh.receiveShadow = true;
+  scene.add(pipeMesh);
+
+  // --- Beefy 18-Bolt Dark-Teal Flange Couplers (Exact forensic_crops #2!) ---
+  const flangeMat = new THREE.MeshStandardMaterial({
+    color: '#0a524b',
+    roughness: 0.38,
+    metalness: 0.45,
+    envMapIntensity: 0.65
+  });
+  const boltMat = new THREE.MeshStandardMaterial({
+    color: '#1b554f',
+    roughness: 0.34,
+    metalness: 0.65
+  });
+  const gasketMat = new THREE.MeshStandardMaterial({
+    color: '#152022',
+    roughness: 0.72,
+    metalness: 0.2
+  });
+
+  function buildFlangeUnit() {
+    const g = new THREE.Group();
+    const plateGeo = new THREE.CylinderGeometry(pipeRadius * 1.48, pipeRadius * 1.48, 0.17, 26);
+    plateGeo.rotateZ(Math.PI / 2);
+    const p1 = new THREE.Mesh(plateGeo, flangeMat); p1.position.x = -0.12; p1.castShadow = true;
+    const p2 = new THREE.Mesh(plateGeo, flangeMat); p2.position.x =  0.12; p2.castShadow = true;
+    const gaskGeo = new THREE.CylinderGeometry(pipeRadius * 1.42, pipeRadius * 1.42, 0.08, 26);
+    gaskGeo.rotateZ(Math.PI / 2);
+    const gask = new THREE.Mesh(gaskGeo, gasketMat);
+    g.add(p1, p2, gask);
+
+    // 18 dark-teal metallic hex bolts cleanly recessed onto the flange ring!
+    const bGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.50, 6);
+    bGeo.rotateZ(Math.PI / 2);
+    const bRad = pipeRadius * 1.32;
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * Math.PI * 2;
+      const b = new THREE.Mesh(bGeo, boltMat);
+      b.position.set(0, Math.cos(a) * bRad, Math.sin(a) * bRad);
+      g.add(b);
+    }
+    return g;
+  }
+
+  for (let i = 0; i < flangeSpots.length; i++) {
+    const fl = flangeSpots[i];
+    if (i < 16) {
+      const unit = buildFlangeUnit();
+      unit.position.set(fl.x, pipeY, fl.z);
+      if (fl.dir === 'z') unit.rotation.y = Math.PI / 2;
+      scene.add(unit);
+    } else {
+      const simpleGeo = new THREE.CylinderGeometry(pipeRadius * 1.44, pipeRadius * 1.44, 0.36, 14);
+      simpleGeo.rotateZ(Math.PI / 2);
+      const m = new THREE.Mesh(simpleGeo, flangeMat);
+      m.position.set(fl.x, pipeY, fl.z);
+      scene.add(m);
+    }
+  }
+
+  // --- Sleek Thin Dark-Slate Collar Bands ---
+  const bandGeoX = new THREE.CylinderGeometry(pipeRadius * 1.055, pipeRadius * 1.055, 0.22, 20);
+  bandGeoX.rotateZ(Math.PI / 2);
+  const bandMat = new THREE.MeshStandardMaterial({
+    color: '#343e48',
+    roughness: 0.44,
+    metalness: 0.50,
+    envMapIntensity: 0.52
+  });
+  for (const bd of bandSpots) {
+    const m = new THREE.Mesh(bandGeoX, bandMat);
+    m.position.set(bd.x, pipeY, bd.z);
+    if (bd.dir === 'z') m.rotation.y = Math.PI / 2;
+    scene.add(m);
+  }
+
+  // --- Stepped Chamfered Concrete Pedestal Piers + Sand Drifts (Exact forensic_crops #2!) ---
+  function makeConcreteTex() {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext('2d');
+    const rng = mulberry32(808);
+    ctx.fillStyle = '#c2b19d';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 3200; i++) {
+      const x = rng() * 256, y = rng() * 256;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,248,235,0.08)' : 'rgba(70,56,44,0.10)';
+      ctx.fillRect(x, y, 2, 2);
+    }
+    // Crisp horizontal architectural reveal groove halfway down
+    ctx.fillStyle = 'rgba(85, 72, 60, 0.45)';
+    ctx.fillRect(0, 124, 256, 5);
+    ctx.fillStyle = 'rgba(255, 248, 238, 0.35)';
+    ctx.fillRect(0, 129, 256, 3);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  const pierBodyGeo = new THREE.BoxGeometry(1.38, 0.72, 0.92);
+  const pierCapGeo  = new THREE.BoxGeometry(1.12, 0.14, 0.74);
+  const saddleGeo   = new THREE.BoxGeometry(0.92, 0.24, 0.62);
+  const boltPadGeo  = new THREE.BoxGeometry(0.14, 0.08, 0.14);
+
+  const pierMat = new THREE.MeshStandardMaterial({
+    map: makeConcreteTex(),
+    roughness: 0.90,
+    metalness: 0.04,
+    envMapIntensity: 0.22
+  });
+  const saddleMat = new THREE.MeshStandardMaterial({
+    color: '#666361',
+    roughness: 0.55,
+    metalness: 0.42
+  });
+  const driftGeo = new THREE.CylinderGeometry(0.68, 1.12, 0.14, 18);
+  const driftMat = terrainMat; // Uses exact sandPBR normal-mapped ripple texture so no flat beige oval!
+
+  for (const sp of pierSpots) {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(pierBodyGeo, pierMat);
+    body.position.y = 0.36;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    const cap = new THREE.Mesh(pierCapGeo, pierMat);
+    cap.position.y = 0.78;
+    cap.castShadow = true;
+    const saddle = new THREE.Mesh(saddleGeo, saddleMat);
+    saddle.position.y = 0.90;
+    const drift = new THREE.Mesh(driftGeo, driftMat);
+    drift.position.set(0.08, 0.04, 0.06);
+    drift.scale.set(1.02, 0.65, 0.88);
+    drift.receiveShadow = true;
+    g.add(body, cap, saddle, drift);
+    for (const bx of [-0.46, 0.46]) {
+      for (const bz of [-0.26, 0.26]) {
+        const bp = new THREE.Mesh(boltPadGeo, saddleMat);
+        bp.position.set(bx, 0.87, bz);
+        g.add(bp);
+      }
+    }
+    g.position.set(sp.x, 0, sp.z);
+    if (sp.dir === 'z') g.rotation.y = Math.PI / 2;
+    scene.add(g);
+  }
+
+  // --- Painted White Stencil "LOOP 0412" on Front Bulb Shoulder ---
+  function makeStencilTex() {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 512, 128);
+    ctx.font = '900 72px "Arial Black", sans-serif';
+    ctx.fillStyle = 'rgba(242, 248, 246, 0.88)';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('LOOP 0412', 256, 64);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const stencilGeo = new THREE.PlaneGeometry(2.4, 0.60);
+  stencilGeo.rotateX(-Math.PI / 2);
+  const stencilMat = new THREE.MeshBasicMaterial({ map: makeStencilTex(), transparent: true, depthWrite: false });
+  const stencil = new THREE.Mesh(stencilGeo, stencilMat);
+  stencil.position.set(11.8, pipeY + pipeRadius + 0.03, 2.5);
+  stencil.rotation.y = Math.PI / 2;
+  scene.add(stencil);
+
+  // --- Distant Rival Straight Orange Pipeline + 4 Delicate Yellow Cranes behind Dunes (forensic_crops #3!) ---
+  const rivalGeo = new THREE.CylinderGeometry(0.32, 0.32, 560, 10);
+  rivalGeo.rotateX(Math.PI / 2);
+  const rivalMat = new THREE.MeshStandardMaterial({ color: '#c45b33', roughness: 0.50, metalness: 0.18 });
+  const rivalPipe = new THREE.Mesh(rivalGeo, rivalMat);
+  rivalPipe.position.set(-76, 3.3, -220);
+  scene.add(rivalPipe);
+
+  const craneMat = new THREE.MeshStandardMaterial({ color: '#dfb236', roughness: 0.52 });
+  const darkIron = new THREE.MeshStandardMaterial({ color: '#3b3532', roughness: 0.72 });
+  function addYellowCrane(x, y, z, rotY) {
+    const cg = new THREE.Group();
+    const tracks = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.55, 1.4), darkIron);
+    tracks.position.y = 0.28;
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.0, 1.3), craneMat);
+    cab.position.set(-0.2, 1.0, 0);
+    const gantry = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.4, 0.16), craneMat);
+    gantry.position.set(0.0, 2.2, 0);
+    gantry.rotation.z = 0.24;
+    const boom1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 6.8, 0.14), craneMat);
+    boom1.position.set(1.8, 3.6, -0.2);
+    boom1.rotation.z = -0.62;
+    const boom2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 6.8, 0.14), craneMat);
+    boom2.position.set(1.8, 3.6, 0.2);
+    boom2.rotation.z = -0.62;
+    const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 3.2, 6), darkIron);
+    cable.position.set(3.7, 4.4, 0);
+    cg.add(tracks, cab, gantry, boom1, boom2, cable);
+    cg.position.set(x, y, z);
+    cg.rotation.y = rotY;
+    scene.add(cg);
+  }
+  addYellowCrane(-74.5, 2.5, -108, 0.35);
+  addYellowCrane(-75.5, 2.6, -126, -0.25);
+  addYellowCrane(-74.8, 2.5, -146, 0.18);
+  addYellowCrane(-76.0, 2.6, -168, -0.35);
+
+  // --- 2D Bean-Head Cartoon Engineer + Real-Time 2.5D GLSL Lighting, Rim-Flare & Hair Specular Shader! ---
+  const charCanvas = document.createElement('canvas');
+  charCanvas.width = 720;
+  charCanvas.height = 1080;
+  const cctx = charCanvas.getContext('2d');
+  const charTex = new THREE.CanvasTexture(charCanvas);
+  charTex.colorSpace = THREE.SRGBColorSpace;
+  charTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  // Matching 2.5D Tangent-Space Normal Map Canvas (gives flat 2D card true 3D spherical head & cylindrical body normals!)
+  const nrmCanvas = document.createElement('canvas');
+  nrmCanvas.width = 360;
+  nrmCanvas.height = 540;
+  const nctx = nrmCanvas.getContext('2d');
+  const charNrmTex = new THREE.CanvasTexture(nrmCanvas);
+
+  function buildCharNormalMap(isWide, breathOff, swayAngle) {
+    const NW = 360, NH = 540;
+    const img = nctx.createImageData(NW, NH);
+    const d = img.data;
+    const headCx = 180, headCy = (355 + breathOff * 1.15) * 0.5;
+    const headRx = 78, headRy = 69;
+    const torsoCx = 180, torsoCy = (595 + breathOff) * 0.5;
+    const torsoRx = isWide ? 34 : 31;
+
+    for (let y = 0; y < NH; y++) {
+      for (let x = 0; x < NW; x++) {
+        let nx = 0, ny = 0, nz = 1.0;
+        const hx = (x - headCx) / headRx;
+        const hy = (y - headCy) / headRy;
+        const hDist2 = hx * hx + hy * hy;
+
+        if (hDist2 <= 1.18) {
+          // 3D spherical head normal (facing camera + curving toward silhouette rim!)
+          const r2 = Math.min(0.96, hDist2 * 0.86);
+          nx = hx * 0.92;
+          ny = -hy * 0.92;
+          nz = Math.sqrt(Math.max(0.08, 1.0 - r2));
+        } else if (y > 225 && y < 380) {
+          // 3D cylindrical torso normal
+          const tx = Math.max(-0.95, Math.min(0.95, (x - torsoCx) / torsoRx));
+          nx = tx * 0.88;
+          ny = ((torsoCy - y) / 90) * 0.25;
+          nz = Math.sqrt(Math.max(0.12, 1.0 - nx * nx - ny * ny));
+        }
+        const inv = 1.0 / Math.hypot(nx, ny, nz);
+        const idx = (y * NW + x) * 4;
+        d[idx]     = Math.round((nx * inv * 0.5 + 0.5) * 255);
+        d[idx + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+        d[idx + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255);
+        d[idx + 3] = 255;
+      }
+    }
+    nctx.putImageData(img, 0, 0);
+    charNrmTex.needsUpdate = true;
+  }
+
+  function drawEngineer(frame) {
+    const ctx = cctx;
+    ctx.clearRect(0, 0, 720, 1080);
+
+    const t = frame / FPS;
+    const isWide = (t >= 1.28);
+    const breathe = Math.sin(t * 4.2) * 3.5;
+    const sway = Math.sin(t * 2.1) * 0.02;
+    const blinkCycle = frame % 52;
+    const isBlinking = (blinkCycle >= 46 && blinkCycle <= 49);
+    const armShift = !isWide ? Math.sin(Math.min(1, Math.max(0, (t - 0.35) / 0.8)) * Math.PI) * 18 : 0;
+
+    buildCharNormalMap(isWide, breathe, sway);
+
+    const ink = '#171116';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const cx = 360;
+    const footY = 1020;
+
+    // 1. Rolled Blueprint Tube diagonally on back in Shot 2 & 3
+    if (isWide) {
+      ctx.save();
+      ctx.translate(cx + 42, 565 + breathe);
+      ctx.rotate(0.55);
+      ctx.fillStyle = '#edf1f2';
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.roundRect(-18, -125, 36, 210, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#c4cfd2';
+      ctx.beginPath();
+      ctx.ellipse(0, -125, 17, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Slim Expressive Curved Stick Legs
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = isWide ? 16 : 18;
+    if (!isWide) {
+      ctx.beginPath();
+      ctx.moveTo(cx - 16, 720 + breathe * 0.4);
+      ctx.quadraticCurveTo(cx - 26, 870, cx - 22, footY);
+      ctx.lineTo(cx - 88, footY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx + 16, 720 + breathe * 0.4);
+      ctx.quadraticCurveTo(cx + 8, 870, cx + 16, footY);
+      ctx.lineTo(cx - 44, footY);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(cx - 20, 720 + breathe * 0.4);
+      ctx.quadraticCurveTo(cx - 46, 870, cx - 54, footY);
+      ctx.lineTo(cx - 94, footY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx + 20, 720 + breathe * 0.4);
+      ctx.quadraticCurveTo(cx + 42, 870, cx + 52, footY);
+      ctx.lineTo(cx + 86, footY);
+      ctx.stroke();
+    }
+
+    // 3. Slim Tall Ribbed Teal Work Jacket (Clean base — 3D directional shading is computed by GLSL normal shader!)
+    ctx.save();
+    ctx.translate(cx, 595 + breathe);
+    ctx.rotate(sway);
+
+    const torsoW = isWide ? 122 : 112;
+    const torsoH = 248;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-torsoW / 2, -torsoH / 2, torsoW, torsoH, 54);
+    ctx.fillStyle = '#158e82';
+    ctx.fill();
+    ctx.clip();
+
+    // Vertical pinstripes
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 3.5;
+    for (let rx = -torsoW / 2 + 11; rx < torsoW / 2; rx += 13) {
+      ctx.beginPath();
+      ctx.moveTo(rx, -torsoH / 2);
+      ctx.lineTo(rx, torsoH / 2);
+      ctx.stroke();
+    }
+
+    // Bottom khaki belt hem
+    ctx.fillStyle = '#626d4d';
+    ctx.fillRect(-torsoW / 2, torsoH / 2 - 34, torsoW, 34);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(-torsoW / 2, torsoH / 2 - 34);
+    ctx.lineTo(torsoW / 2, torsoH / 2 - 34);
+    ctx.stroke();
+
+    // Collar V-yoke seam
+    ctx.strokeStyle = '#9cd3cc';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(-torsoW / 2, -84);
+    ctx.lineTo(-10, -72);
+    ctx.lineTo(torsoW / 2, -84);
+    ctx.stroke();
+
+    // Crisp silver center zipper
+    const zipX = isWide ? 0 : -16;
+    ctx.strokeStyle = '#e8f0f0';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(zipX, -82);
+    ctx.lineTo(zipX, torsoH / 2 - 34);
+    ctx.stroke();
+    ctx.strokeStyle = '#2d4543';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(zipX, -82);
+    ctx.lineTo(zipX, torsoH / 2 - 34);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Left badge patch
+    ctx.fillStyle = '#efd295';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(zipX - 30, -28, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Right pocket + red & yellow pens
+    const px = zipX + 18;
+    ctx.fillStyle = '#ca3636';
+    ctx.fillRect(px + 10, -56, 6, 20);
+    ctx.fillStyle = '#f0c432';
+    ctx.fillRect(px + 2, -52, 6, 16);
+    ctx.fillStyle = '#0e6e65';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(px, -36);
+    ctx.lineTo(px + 28, -36);
+    ctx.lineTo(px + 28, -4);
+    ctx.lineTo(px + 14, 6);
+    ctx.lineTo(px, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Brown leather satchel strap + brass buckle
+    ctx.strokeStyle = '#996d3f';
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.moveTo(38, -118);
+    ctx.lineTo(-56, 44);
+    ctx.stroke();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(30, -120); ctx.lineTo(-64, 40);
+    ctx.moveTo(46, -114); ctx.lineTo(-48, 48);
+    ctx.stroke();
+    ctx.fillStyle = '#ebba44';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 3;
+    ctx.fillRect(2, -52, 16, 12);
+    ctx.strokeRect(2, -52, 16, 12);
+
+    ctx.restore();
+
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.roundRect(-torsoW / 2, -torsoH / 2, torsoW, torsoH, 54);
+    ctx.stroke();
+
+    // Clean Natural Resting Arms (NO ugly black ball blob!)
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 15;
+    if (!isWide) {
+      ctx.beginPath();
+      ctx.moveTo(30, -96);
+      ctx.quadraticCurveTo(58, 22, -6 - armShift, 82 - armShift * 0.4);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-torsoW / 2 + 4, -68);
+      ctx.quadraticCurveTo(-torsoW / 2 - 38, 12, -torsoW / 2 + 12, 74);
+      ctx.moveTo(torsoW / 2 - 4, -68);
+      ctx.quadraticCurveTo(torsoW / 2 + 38, 12, torsoW / 2 - 12, 74);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 4. Sculpted Bean Head (Clean Base — Spherical Shading & Hair Gloss Computed Live by GLSL Shader!)
+    ctx.save();
+    ctx.translate(cx, 355 + breathe * 1.15);
+    ctx.rotate(sway * 1.2);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 152, 134, -0.05, 0, Math.PI * 2);
+    ctx.fillStyle = '#fcfcfc';
+    ctx.fill();
+    ctx.clip();
+
+    // Smooth Single-Sweep Bangs & S-Curve Sideburn (Clean ref_02 silhouette — zero brow notch bump!)
+    ctx.fillStyle = '#141116';
+    ctx.beginPath();
+    if (!isWide) {
+      ctx.moveTo(-152, -38);
+      ctx.quadraticCurveTo(-92, -155, 22, -148);
+      ctx.quadraticCurveTo(162, -140, 166, 16);
+      ctx.quadraticCurveTo(154, 132, 46, 138);
+      ctx.quadraticCurveTo(98, 76, 84, 34);
+      ctx.quadraticCurveTo(56, 4, 34, -22);
+      ctx.quadraticCurveTo(12, -56, -22, -62);
+      ctx.quadraticCurveTo(-88, -68, -152, -38);
+    } else {
+      ctx.moveTo(-155, -24);
+      ctx.quadraticCurveTo(-112, -152, 0, -148);
+      ctx.quadraticCurveTo(122, -148, 155, -22);
+      ctx.quadraticCurveTo(92, -58, 0, -64);
+      ctx.quadraticCurveTo(-88, -58, -155, -24);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Ultra-subtle painted top hair rim streak that blends with the live GLSL sun specular
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.14)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(4, -12, 118, Math.PI * 1.22, Math.PI * 1.70);
+    ctx.stroke();
+
+    ctx.restore();
+
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 15;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 152, 134, -0.05, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Yellow Pencil tucked cleanly at hairline curve
+    ctx.save();
+    if (!isWide) {
+      ctx.translate(64, -14);
+      ctx.rotate(-0.72);
+    } else {
+      ctx.translate(-92, 6);
+      ctx.rotate(-2.35);
+    }
+    ctx.fillStyle = '#f6c832';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 5;
+    ctx.fillRect(-36, -7, 80, 14);
+    ctx.strokeRect(-36, -7, 80, 14);
+    ctx.fillStyle = '#f2d9b1';
+    ctx.beginPath();
+    ctx.moveTo(-36, -7); ctx.lineTo(-56, 0); ctx.lineTo(-36, 7); ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.moveTo(-48, -3); ctx.lineTo(-56, 0); ctx.lineTo(-48, 3); ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Expressive Half-Lidded Deadpan Almond Eyes & Eyebrows
+    const ex = isWide ? -34 : -72;
+    const ey = -14;
+    ctx.fillStyle = ink;
+    ctx.strokeStyle = ink;
+    if (isBlinking) {
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(ex - 22, ey); ctx.lineTo(ex + 14, ey);
+      ctx.moveTo(ex + 30, ey); ctx.lineTo(ex + 66, ey);
+      ctx.stroke();
+    } else {
+      ctx.lineWidth = 8.5;
+      ctx.beginPath();
+      ctx.moveTo(ex - 24, ey - 10); ctx.lineTo(ex + 16, ey - 8);
+      ctx.moveTo(ex + 28, ey - 10); ctx.lineTo(ex + 70, ey - 12);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(ex - 3, ey + 4, 12.5, 14.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(ex + 47, ey + 2, 12.5, 14.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.lineWidth = 8.5;
+    ctx.beginPath();
+    ctx.moveTo(ex - 24, ey - 32); ctx.lineTo(ex + 4, ey - 24);
+    ctx.moveTo(ex + 56, ey - 34); ctx.lineTo(ex + 28, ey - 25);
+    ctx.stroke();
+
+    if (isWide) {
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.moveTo(ex + 12, ey + 34);
+      ctx.quadraticCurveTo(ex + 24, ey + 42, ex + 36, ey + 33);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    charTex.needsUpdate = true;
+  }
+
+  drawEngineer(0);
+  const charGeo = new THREE.PlaneGeometry(2.05, 3.08);
+  // Custom 2.5D Directional Lighting + Warm Sun-Rim Flare + Glossy Hair Specular ShaderMaterial!
+  const charMat = new THREE.ShaderMaterial({
+    transparent: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap:      { value: charTex },
+      uNormalMap:{ value: charNrmTex },
+      uSunDir:   { value: new THREE.Vector3(-46, 26, 36).normalize() },
+      uRight:    { value: new THREE.Vector3(1, 0, 0) },
+      uUp:       { value: new THREE.Vector3(0, 1, 0) },
+      uForward:  { value: new THREE.Vector3(0, 0, 1) }
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform sampler2D uNormalMap;
+      uniform vec3 uSunDir;
+      uniform vec3 uRight;
+      uniform vec3 uUp;
+      uniform vec3 uForward;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec4 base = texture2D(uMap, vUv);
+        if (base.a < 0.45) discard;
+
+        // Decode 2.5D tangent-space normal and orient to character card's world basis
+        vec3 nLocal = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+        vec3 N = normalize(nLocal.x * uRight + nLocal.y * uUp + nLocal.z * uForward);
+        vec3 L = normalize(uSunDir);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+
+        float ndl = dot(N, L);
+        // Smooth warm-to-cool directional 3D light falloff across head, hair, face, and jacket!
+        float lightBand = smoothstep(-0.62, 0.52, ndl);
+        vec3 shadeTint = mix(vec3(0.66, 0.71, 0.80), vec3(1.06, 1.02, 0.96), lightBand);
+
+        // Subtle glossy hair specular highlight (only on upper head dark hair dome, driven by sun vector!)
+        float luma = dot(base.rgb, vec3(0.299, 0.587, 0.114));
+        float hairMask = (1.0 - smoothstep(0.06, 0.18, luma)) * smoothstep(0.52, 0.62, vUv.y);
+        vec3 H = normalize(L + V);
+        float spec = pow(max(dot(N, H), 0.0), 18.0) * hairMask;
+
+        // Thin sun-facing Fresnel rim / optical light wrap along left crown & shoulder!
+        float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.1);
+        float sunSide = smoothstep(-0.05, 0.55, ndl);
+        // Boost outer silhouette rim slightly via alpha gradient neighbor check
+        float aEdge = min(
+          texture2D(uMap, vUv + vec2(-0.009, 0.006)).a,
+          texture2D(uMap, vUv + vec2(-0.015, 0.010)).a
+        );
+        float silRim = (1.0 - smoothstep(0.0, 0.95, aEdge)) * sunSide;
+        float rimStrength = clamp(fresnel * sunSide * 0.58 + silRim * 0.44, 0.0, 0.72);
+
+        vec3 litCol = base.rgb * shadeTint;
+        litCol += vec3(0.98, 0.95, 0.88) * spec * 0.30;
+        litCol += vec3(1.00, 0.94, 0.82) * rimStrength * 0.48;
+
+        gl_FragColor = vec4(litCol, 1.0);
+      }
+    `
+  });
+  const charMesh = new THREE.Mesh(charGeo, charMat);
+  // CRITICAL: Custom depth material so WebGL casts the EXACT stick-figure + round-head shadow onto the teal pipe & sand (NO rectangle shadow)!
+  charMesh.customDepthMaterial = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: charTex,
+    alphaTest: 0.45
+  });
+  // Placed cleanly 1.7m IN FRONT of Loop #0's front-left shoulder (pipe outer edge is at z<=7.1 at x=2.8!)
+  // -> ZERO pipe overlap in Shot 1, Shot 2, AND Shot 3; casts real stick silhouette shadow onto pipe & sand!
+  charMesh.position.set(2.8, 1.50, 8.85);
+  charMesh.castShadow = true;
+  charMesh.receiveShadow = false;
+  scene.add(charMesh);
+
+  const footShadowGeo = new THREE.CircleGeometry(0.12, 16);
+  footShadowGeo.rotateX(-Math.PI / 2);
+  const footShadowMat = new THREE.MeshBasicMaterial({
+    color: '#6e4835',
+    transparent: true,
+    opacity: 0.14,
+    depthWrite: false
+  });
+  const footShadow = new THREE.Mesh(footShadowGeo, footShadowMat);
+  footShadow.position.set(2.8, 0.02, 8.85);
+  scene.add(footShadow);
+
+  // --- Subtitles Timeline (Exact Rounded Chunky Cartoon Captions!) ---
+  const SUBS = [
+    { s: 0.08, e: 0.46, text: 'He bent' },
+    { s: 0.46, e: 0.92, text: 'a brand new' },
+    { s: 0.92, e: 1.48, text: 'desert pipeline' },
+    { s: 1.48, e: 2.02, text: 'into a' },
+    { s: 2.02, e: 2.55, text: 'thousand' },
+    { s: 2.55, e: 3.12, text: 'loops.' },
+    { s: 3.12, e: 3.82, text: 'Everyone thought' },
+    { s: 3.82, e: 4.82, text: 'he was crazy.' }
+  ];
+  const subText = document.getElementById('sub-text');
+
+  function smootherstep(x) {
+    const t = Math.max(0, Math.min(1, x));
+    return t * t * t * (t * (t * 6 - 15) + 10);
+  }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // --- Exact 1:1 Reference 3-Shot Choreography (ref_02/10 -> CUT ref_20 -> CUT ref_35/45!) ---
+  window.setFrame = function(frame) {
+    const t = frame / FPS;
+    drawEngineer(frame);
+
+    heroClouds.position.x = Math.sin(t * 0.25) * 0.8;
+    // Show soft painterly clouds in Shot 1 (t < 1.28s); hide cleanly in Shot 2 & 3 so horizon sky stays clean!
+    heroClouds.visible = (t < 1.28);
+
+    let px, py, pz, lx, ly, lz, fov;
+
+    if (t < 1.28) {
+      // SHOT 1 (0.00 - 1.28s): Hero close-up! Camera slightly right-front looking NW across engineer (2.8, 8.85), revealing concrete pier & flange at left and pipe expanding right!
+      const u = smootherstep(t / 1.28);
+      px = lerp(5.15, 5.75, u);
+      py = lerp(1.26, 1.56, u);
+      pz = lerp(12.6, 14.0, u);
+      lx = lerp(2.65, 2.75, u);
+      ly = lerp(1.56, 1.52, u);
+      lz = lerp(8.5, 7.9, u);
+      fov = lerp(42, 43, u);
+    } else if (t < 2.75) {
+      // SHOT 2 (1.28 - 2.75s): HARD CUT to 3/4 World Medium-Wide (EXACT ref_20 / Image 2 framing!)
+      // Pitched downward so horizon sits cleanly at ~20% from top, engineer sits ~56% down, and caption clears cleanly below his shoes over rippled sand!
+      const u = smootherstep((t - 1.28) / 1.47);
+      px = lerp(8.4, 9.2, u);
+      py = lerp(10.0, 10.6, u);
+      pz = lerp(24.6, 25.8, u);
+      lx = lerp(-3.6, -4.0, u);
+      ly = lerp(-1.4, -1.5, u);
+      lz = lerp(-11.5, -13.0, u);
+      fov = 45;
+    } else {
+      // SHOT 3 (2.75 - 5.00s): HARD CUT to High Aerial Horizon Sweep (ref_35 & ref_45!)
+      const u = smootherstep((t - 2.75) / 2.25);
+      px = lerp(4.2, 3.8, u);
+      py = lerp(19.4, 20.2, u);
+      pz = lerp(39.2, 37.2, u);
+      lx = lerp(2.5, 2.3, u);
+      ly = lerp(4.8, 5.1, u);
+      lz = lerp(-34.0, -39.0, u);
+      fov = 48;
+    }
+
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    camera.position.set(px, py, pz);
+    camera.lookAt(lx, ly, lz);
+
+    // Orient 2D card upright facing horizontally toward camera AND update world basis uniforms for real-time 2.5D shading!
+    charMesh.lookAt(camera.position.x, charMesh.position.y, camera.position.z);
+    charMesh.updateMatrixWorld();
+    const m = charMesh.matrixWorld.elements;
+    charMat.uniforms.uRight.value.set(m[0], m[1], m[2]).normalize();
+    charMat.uniforms.uUp.value.set(m[4], m[5], m[6]).normalize();
+    charMat.uniforms.uForward.value.set(m[8], m[9], m[10]).normalize();
+
+    // Subtitle update
+    let active = null;
+    for (const s of SUBS) {
+      if (t >= s.s && t < s.e) { active = s; break; }
+    }
+    if (active) {
+      subText.textContent = active.text;
+      subText.setAttribute('y', (t >= 1.28 && t < 2.75) ? '1585' : '1445');
+      const age = t - active.s;
+      const pop = age < 0.10 ? lerp(0.84, 1.05, age / 0.10) : (age < 0.18 ? lerp(1.05, 1.0, (age - 0.10) / 0.08) : 1.0);
+      subText.style.opacity = '1';
+      subText.style.transform = `scale(${pop.toFixed(3)})`;
+    } else {
+      subText.style.opacity = '0';
+    }
+
+    renderer.render(scene, camera);
+  };
+
+  window.setFrame(0);
+  window.__READY__ = true;
+})();
+</script>
+</body>
+</html>

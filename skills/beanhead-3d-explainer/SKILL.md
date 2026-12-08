@@ -1,49 +1,49 @@
 ---
 name: beanhead-3d-explainer
-description: Produce studio-grade 1:1 vertical 9:16 (1080x1920, 30fps) animated engineering, science, and history story shorts in the "2D bean-head cartoon characters inside a stylized 3D PBR world" style (Three.js PMREM + normal-mapped PBR terrain + 2.5D character normal/rim-flare GLSL shader + 3D volumetric DOF clouds + optical sun flare + bolted multi-part props + Playwright headless WebGL + Edge-TTS + synthesized SFX + FFmpeg), modeled on viral pipeline/engineering explainers with 2D calendar-flip transition cards and bold rounded outlined 1-3 word captions. Use when the user asks for a "beanhead 3D explainer", "video gaya pipa gurun", "kartun 2D di dunia 3D pakai Three.js", or a fast-rendering standalone 3D cartoon story short without Remotion overhead.
+description: Produce studio-grade 1:1 vertical 9:16 (1080x1920, 30fps) animated engineering, architecture, science, and history story shorts in the "2D bean-head cartoon characters inside a stylized 3D PBR world" style (Three.js PMREM + topic-matched normal-mapped PBR biome terrain + 2.5D character normal/rim-flare GLSL shader + 3D volumetric DOF clouds + optical sun flare + multi-part hero props + Playwright headless WebGL + Google AI Gemini TTS / Edge-TTS + Whisper word sync + synthesized SFX + FFmpeg). Desert pipeline scenes are strictly a visual detail/shader benchmark — always adapt the biome, props, architecture, lighting, and camera choreography to each topic's real setting.
 ---
 
 # Bean-Head 3D Story Explainer (Forensic 1:1 Studio Three.js + GLSL + Playwright + FFmpeg)
 
-Standalone, studio-grade pipeline for **9:16 vertical (1080×1920, 30fps)** animated story shorts featuring **2.5D-lit bean-head cartoon characters** inside a **calibrated PBR 3D world** (Three.js WebGL with procedural PMREM environment reflections, normal-mapped terrain, real-time 2.5D directional character shader + sun-rim flare + hair gloss, 3D volumetric DOF clouds, subtle optical sun flare, detailed multi-part industrial props, rounded SVG captions, Edge-TTS narration, and synthesized foley/SFX).
+Standalone, studio-grade pipeline for **9:16 vertical (1080×1920, 30fps)** animated story shorts featuring **2.5D-lit bean-head cartoon characters** inside a **calibrated, topic-matched PBR 3D world** (Three.js WebGL with procedural PMREM environment reflections, topic-fitted normal-mapped terrain, real-time 2.5D directional character shader + sun-rim flare + hair gloss, 3D volumetric DOF clouds, subtle optical sun flare, detailed multi-part hero props, rounded SVG captions, Google AI Gemini TTS `Puck` + Whisper word sync or Edge-TTS, and synthesized foley/SFX).
 
 ## Prerequisites
-- Python 3.10+ with `playwright`, `numpy`, `Pillow`, `edge-tts`
-- `ffmpeg` on PATH
+- Python 3.10+ with `playwright`, `numpy`, `Pillow`, `openai-whisper`, `edge-tts`
+- `ffmpeg` on PATH, optional `GEMINI_API_KEY` for Google AI Gemini Flash TTS
 - Offline Three.js bundle included at `assets/three.min.js`
 
 ## Forensic 1:1 Visual & Shader Standards (Calibrated Against Reference)
-Every new video MUST preserve these exact calibrated visual & shader rules — never deliver flat 2D stickers, muddy shadows, or low-poly boulders:
+Every new video MUST preserve these exact calibrated visual, detail, & shader rules — never deliver flat 2D stickers, muddy shadows, empty plains, or unadapted desert clichés when the topic belongs elsewhere:
 
 1. **Lighting, Bounce Ratio & Optical Sun Flare**:
-   - `ACESFilmicToneMapping` (`toneMappingExposure = 1.02`), `PCFSoftShadowMap` (`2048×2048`, `shadow.radius = 2.0`, `bias = -0.00035`, `normalBias = 0.018`).
+   - `ACESFilmicToneMapping` (`toneMappingExposure = 1.02–1.05`), `PCFSoftShadowMap` (`2048×2048`, `shadow.radius = 2.0`, `bias = -0.00035`, `normalBias = 0.018`).
    - **Gentle Sunny Bounce Ratio (~1.5:1, NEVER crushed black shadows)**:
-     - High warm-cool hemisphere bounce: `HemisphereLight('#b6cef4', '#cb956e', 1.26)`.
-     - Key directional sun from front-left: `DirectionalLight('#fff0d6', 1.58)` at `(-46, 26, 36)` so shadows stay warm dusty mocha-tan (`#87604d`) and hero shadows fall cleanly onto nearby 3D props and sand.
-   - **Procedural PMREM Environment Map**: Sky-to-sand sphere with upper-left sun lobe; keep matte terrain at **`envMapIntensity: 0.22`** (prevents washed-out ground) and painted metal props at **`0.55–0.65`**.
-   - **Thin Optical Sun Flare + Atmospheric Contrast**: Overlay a subtle screen-space `#sun-flare` radial glow & diagonal light falloff from the upper-left sun direction (`alpha ~0.14–0.24`) paired with a faint opposite-corner `#shadow-vignette` (`alpha ~0.12`) so directional light-to-dark depth reads across every shot.
-   - **Sky Dome & Horizon Mist**: Soft cobalt `#648ad7` → periwinkle `#9db7e7` → warm cream `#efe0cd` horizon with distant fog `THREE.Fog('#eddcc9', 210, 660)` so far dunes keep warm tan texture before softly blending into mist.
-2. **Silky Desert Sand PBR & Ground Storytelling**:
-   - **1024×1024 Albedo + Tangent-Space Normal Map** (`normalScale(0.66, 0.66)`): warm dusty peach-terracotta (`#bd8b67`, gentle `±7.5` ripple shade — NEVER harsh dark stripes), subtle dark mineral specks (`0.85%`), pale quartz specks, faint drag scratches, and subtle sand-pan seam lines.
-   - **Micro Ground Storytelling**: Boot footprint decals, **smooth organic rounded pebbles** (`IcosahedronGeometry(..., 2)` with gentle vertex warp — NEVER low-poly faceted dodecahedrons!) in 5 natural tones (`#2e2829`, `#674637`, `#9e7858`, `#d7b896`, `#463d3b`), and **crushed-gravel service roads** (`#766254`) with organic granular edges and tire ruts.
-   - **Distant World Depth**: Populate the far horizon ridges (e.g., rival straight orange pipeline + slender yellow crawler cranes) so medium-wide and aerial shots feel vast.
-3. **2.5D Character Shader, Rim Flare, True Silhouette Shadows & Hair Art**:
-   - **Never leave 2D characters flat/unlit!** Always pair the `720×1080` character CanvasTexture (`charTex`) with a **matching 2.5D Tangent-Space Normal Map (`charNrmTex`)** (3D spherical head dome + cylindrical torso normals) and a **custom GLSL `ShaderMaterial`**:
-     - Real-time `dot(N, uSunDir)` directional light-to-shadow shading across face, hair, and clothes (no ugly hard painted rectangle shadow lines on jackets).
-     - **Thin Sun-Facing Fresnel + Alpha-Silhouette Rim Flare** (`vec3(1.00, 0.94, 0.82) * 0.48`) wrapping the top-left hair crown, cheek, and shoulder.
-     - **Blinn-Phong Hair Specular Lobe** on the dark upper hair dome reacting dynamically to the sun direction (instead of fake static grey arcs).
-   - **True Alpha Silhouette Cast Shadow**: Always assign `charMesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: charTex, alphaTest: 0.45 })` so WebGL casts the character's exact stick-figure + bean-head shadow onto 3D pipes and sand (NEVER an ugly dark circle blob or rectangular plane shadow!).
-   - **Character Craft Details**: Smooth single-sweep bangs + S-curve sideburn (no jagged brow notches), expressive half-lidded eyes (`12.5 × 14.5px`), yellow pencil cleanly tucked behind hairline, vertically-ribbed teal jacket with silver zipper, badge, pocket pens, stitched leather satchel strap + brass buckle, and rolled blueprint tube in wide shots.
+     - High hemisphere bounce matched to sky & biome ground (`HemisphereLight('#b6d6ff', '<ground-bounce-hex>', 1.24)`).
+     - Key directional sun from front-left (`(-46, 28, 36)`) + practical warm `PointLight`s for campfires, street lanterns, indoor fixtures, or fissures when the story enters twilight/night or interiors.
+   - **Procedural PMREM Environment Map**: Sky-to-biome sphere with upper-left sun lobe; keep matte terrain at **`envMapIntensity: 0.22–0.26`**, water at **`0.85`**, and painted metal/bronze props at **`0.55–0.65`**.
+   - **Thin Optical Sun Flare + Atmospheric Contrast**: Overlay a subtle screen-space `#sun-flare` radial glow & diagonal light falloff from the upper-left sun direction (`alpha ~0.14–0.22`; smoothly fade out via `nightAmt` in night shots) paired with a faint opposite-corner `#shadow-vignette`.
+   - **Sky Dome & Horizon Mist**: Match sky zenith, horizon mist, and `THREE.Fog` color cleanly to daylight, dusk, ocean horizon, or starry night scenes (use smooth UV radial distance dots for circular stars, never boxy `floor()` grid stars).
+2. **Topic-Matched Biome PBR & Rich World Storytelling (NEVER Reuse Desert by Default!)**:
+   - Treat the desert pipeline reference strictly as the **craft & detail bar** (normal maps, micro-props, lighting, animation), NOT a mandatory setting:
+     - **History / Geopolitics / Steppe**: Organic meadow grass/loam PBR (no sand-dune stripes!), distant vertex-colored snow-capped mountain ridges, felt yurts with chimney smoke, wooden carts, campfires, stone fortresses, rippling vertex-wave oceans, courtyard relay outposts.
+     - **Architecture / Building Physics / Civil**: Concrete slabs, cutaway wall cross-sections, mortar beds, PVC/copper plumbing manifolds, roof truss rafters, rain gutters, brick courses, puddles.
+     - **Desert / Arid Engineering**: Warm terracotta rippled sand PBR (`normalScale(0.66, 0.66)`), rounded desert pebbles, crushed-gravel service roads, bolted flanges.
+   - **Always Include Multi-Part Foreground/Midground Storytelling Props**: Scattered smooth rounded boulders/shrubs (`DodecahedronGeometry`/`IcosahedronGeometry`), wheel ruts, piers, arches, lanterns, and horizon silhouettes so aerial and medium shots feel rich and inhabited.
+3. **2.5D Character Shader, Rim Flare, True Silhouette Shadows & Animation Craft**:
+   - **Never leave 2D characters flat/unlit!** Always pair the `720×1080` character CanvasTexture (`charTex`) with a **matching 2.5D Tangent-Space Normal Map (`charNrmTex`)** and **custom GLSL `ShaderMaterial`** (`dot(N, uSunDir)`, **Sun-Facing Fresnel Rim Flare**, **Blinn-Phong Hair/Helm Specular**).
+   - **True Alpha Silhouette Cast Shadow**: Assign `charMesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: charTex, alphaTest: 0.45 })` so characters cast accurate 3D silhouettes onto adjacent buildings, roads, and animals.
+   - **Character & Creature Animation**: Expressive eye blinks, mood poses (`hip`, `point`, `scroll`, `shock`, `think`, straddling `riding: true` tucked legs for horseback/vehicles), clothing/armor/quiver/bag details, tail swishes, sweat drops, and scallop-edged cartoon thought bubbles (`makeThoughtBubble`).
 4. **3D Volumetric-Shaded DOF Clouds**:
-   - Generate clouds by rendering **actual 3D multi-sphere cumulus clusters** through a volumetric sun-shader (`#bfc6e3` cool periwinkle shadow belly → `#fae3be` warm apricot mid → `#fff2d6` sunlit crest) into an offscreen `WebGLRenderTarget`, then applying a gentle `2.8px` optical DOF lens blur so puffs merge organically with zero polygon edges. Show hero clouds in low-angle shots and hide/clear them for clean aerial horizon shots.
-5. **Industrial 3D Hero Props (Arc-Length Resampled, Zero Kinks)**:
-   - Use **analytic tangent-continuous curves** resampled via `getSpacedPoints()` before `TubeGeometry` so curves and UVs are silky smooth with zero pinching.
-   - Pair painted metal PBR textures (brushed streaks, subtle chips, weld rings) with **heavy 18-bolt dark-teal double flange couplers**, **thin dark-slate clamp collars**, **stepped concrete pedestal piers with reveal grooves, steel saddles, anchor bolt pads, and sand-textured base drifts**, plus crisp stenciled decals (`LOOP 0412`).
+   - Render actual 3D multi-sphere cumulus clusters through a volumetric sun-shader into an offscreen `WebGLRenderTarget` + `2.6–2.8px` optical DOF blur so puffs merge organically.
+5. **Hero 3D Props & Camera Choreography**:
+   - Never represent complex architecture or nations with bare flat colored boxes alone — add tiers, trims, turrets, battlements, pine trees, arches, coastal foam, or bolted flanges/pedestals as the subject demands.
+   - Use intentional camera movement across beats: low-angle hero push-in, camp/courtyard orbit, soaring aerial flyover, high diorama crane orbit, dynamic mounted chase cam, and tectonic vertical pullback.
 6. **Subtitles & 2D Calendar-Flip Cards**:
-   - Render captions via inline **SVG `<text>`** using `"Arial Rounded MT Bold"` (fallback `"Nunito", "Rubik", "Arial Black"`), `stroke-linejoin="round"`, `stroke-linecap="round"`, `paint-order: stroke fill`, `stroke-width: 18px` `#0e0c0f`, pure `#ffffff` fill, 1–3 words in Sentence case, dynamically positioned (`y = 1445` standard, `y = 1585` on low wide shots so text NEVER overlaps the character).
-   - Time skips use 2D HTML/CSS calendar-flip cards (`MONTH 6`, `30 DAYS`) peeling over incoming shots.
-7. **Audio**:
-   - `edge-tts` narration + synthesized `pop` / `whoosh` / ambient bed mixed cleanly via FFmpeg (`alimiter`).
+   - Auto-fit every 3D world label via `ctx.measureText` so sign text NEVER clips off its signboard.
+   - Render spoken captions via inline **SVG `<text>`** (`"Arial Rounded MT Bold"`, `stroke-width: 18px` `#0e0c0f`, `#ffffff` fill, `y = 1490`), 1–3 words Sentence case, synced word-for-word to acoustic timestamps.
+   - Raise `#cal-wrap` (`padding-top: 300px`) so 2D calendar-flip cards (`TAHUN 1206`, `MONTH 6`) never overlap bottom subtitles.
+7. **Audio (Google AI Gemini TTS Preferred for Indonesian / Expressive Narration)**:
+   - **Recommended**: Google AI Gemini Flash TTS (`gemini-3.8-flash-tts`, voice `Puck`, 1-call acting-director prompt matching expressive Indonesian educator style) + **Whisper `base` (`word_timestamps=True`)** acoustic alignment + synthesized `pop` / `thud` / `whoosh` / `crack` / `hooves` SFX + sidechain-ducked underscore bed (`alimiter`). Edge-TTS remains available as an offline/English fallback.
 
 ## Standard Workflow (With Mandatory Fast 5-Frame Audit Loop!)
 1. **Create project folder** (e.g., `out/<project>/`) and copy files from `templates/` + `assets/three.min.js` → `vendor/three.min.js`.
